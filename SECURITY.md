@@ -28,3 +28,17 @@ read-only backend or a dedicated monitoring export with no trading authority.
 
 Report security concerns privately to the repository maintainers. Do not publish
 credentials, private logs, or proof-of-concept requests against production systems.
+
+## Metrics Workers
+
+The EQTY collector is Gate.io-only. The BTC collector preserves its deployed
+account/connector configuration. Both allow only GET on the root path and
+OPTIONS preflight, reject query parameters and unapproved browser origins, and
+never follow upstream redirects. Each collection is bounded by a 3.5-second
+upstream timeout. Failures return non-2xx and collection_ok=0 without fabricated
+balances or prices. Public metric names and successful Gate.io/BTC envelopes are
+preserved; BTC now also includes collection_ok.
+
+Metrics limit: 30 collections per minute per visitor, 100 per Worker per Cloudflare
+location (up to 300 upstream reads per location). Missing or unavailable rate
+limit bindings fail closed. Validate with a dry run before deploying one at a time.

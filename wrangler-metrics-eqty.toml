@@ -7,3 +7,17 @@ account_id = "ed74935cdac662246601b5aa76cd2aca"
 # Secrets: wrangler secret put API_USERNAME --config wrangler-metrics-eqty.toml
 # Secrets: wrangler secret put API_PASSWORD --config wrangler-metrics-eqty.toml
 
+# Each metrics request fans out to three upstream reads.
+[[ratelimits]]
+name = "CLIENT_RATE_LIMIT"
+namespace_id = "9182605"
+  [ratelimits.simple]
+  limit = 30
+  period = 60
+
+[[ratelimits]]
+name = "UPSTREAM_RATE_LIMIT"
+namespace_id = "9182606"
+  [ratelimits.simple]
+  limit = 100
+  period = 60
