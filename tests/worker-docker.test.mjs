@@ -5,7 +5,8 @@ import { readFile } from 'node:fs/promises';
 // Import the Worker as an ES module without adding a package.json to the dashboard.
 const source = await readFile(new URL('../worker-docker.js', import.meta.url), 'utf8');
 const { default: worker } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
-const env = { API_USERNAME: 'test', API_PASSWORD: 'mock-only' };
+const allow = { limit: async () => ({ success: true }) };
+const env = { API_USERNAME: 'test', API_PASSWORD: 'mock-only', CLIENT_RATE_LIMIT: allow, UPSTREAM_RATE_LIMIT: allow };
 const ids = ['ea5d7b611fd1da6ad5bffd559bac3c0ed6ed11d0', 'da6132e324292f6f7b914b58333808506f741db0', '843b015973491f3e50405a3e5993d3a2a30c207c'];
 const pairs = [['kucoin', 'EQTY-USDT'], ['gate_io', 'EQTY-USDT'], ['kucoin', 'BTC-USDT']];
 const accounts = [['cex_mm_kucoin', 'kucoin'], ['cex_mm_gate', 'gate_io'], ['cex_mm_binance', 'kucoin']];
@@ -147,4 +148,28 @@ test('upstream diagnostics are sanitized and redirects are never followed', asyn
     globalThis.fetch = originalFetch;
     console.warn = originalWarn;
   }
+});
+
+test('rate limiting blocks excess requests and fails closed before upstream', async () => {
+  const count = calls.length;
+  const seen = [];
+  const limiter = (success) => ({ limit: async ({key}) => { seen.push(key); return {success}; } });
+  const credentials = { ...env, CLIENT_RATE_LIMIT: limiter(false), UPSTREAM_RATE_LIMIT: limiter(true) };
+  let response = await request('/docker/running', 'GET', undefined, {'CF-Connecting-IP':'192.0.2.1'}, credentials);
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get('Retry-After'), '60');
+  assert.deepEqual(seen, ['192.0.2.1']);
+  seen.length = 0;
+  response = await request('/docker/running', 'GET', undefined, {}, {...env, CLIENT_RATE_LIMIT: limiter(true), UPSTREAM_RATE_LIMIT: limiter(false)});
+  assert.equal(response.status, 429);
+  assert.deepEqual(seen, ['unknown', 'upstream']);
+  for (const bindings of [{ CLIENT_RATE_LIMIT: undefined }, { UPSTREAM_RATE_LIMIT: undefined }, { CLIENT_RATE_LIMIT: {limit: async () => {throw new Error('private');}} }]) {
+    response = await request('/docker/running', 'GET', undefined, {}, {...env, ...bindings});
+    assert.equal(response.status, 503);
+  }
+  assert.equal(calls.length, count);
+  seen.length = 0;
+  response = await request('/unknown', 'GET', undefined, {}, credentials);
+  assert.equal(response.status, 403);
+  assert.deepEqual(seen, []);
 });

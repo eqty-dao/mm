@@ -6,3 +6,18 @@ account_id = "ed74935cdac662246601b5aa76cd2aca"
 [vars]
 # Secrets: wrangler secret put API_USERNAME --config wrangler-eqty.toml
 # Secrets: wrangler secret put API_PASSWORD --config wrangler-eqty.toml
+
+# Anonymous monitoring abuse limits; independent per proxy and Cloudflare location.
+[[ratelimits]]
+name = "CLIENT_RATE_LIMIT"
+namespace_id = "9182601"
+  [ratelimits.simple]
+  limit = 60
+  period = 60
+
+[[ratelimits]]
+name = "UPSTREAM_RATE_LIMIT"
+namespace_id = "9182602"
+  [ratelimits.simple]
+  limit = 300
+  period = 60

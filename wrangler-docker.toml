@@ -6,3 +6,17 @@ compatibility_date = "2025-01-01"
 # Secrets added via: wrangler secret put API_USERNAME
 # Secrets added via: wrangler secret put API_PASSWORD
 
+# Anonymous monitoring abuse limits; independent per proxy and Cloudflare location.
+[[ratelimits]]
+name = "CLIENT_RATE_LIMIT"
+namespace_id = "9182603"
+  [ratelimits.simple]
+  limit = 60
+  period = 60
+
+[[ratelimits]]
+name = "UPSTREAM_RATE_LIMIT"
+namespace_id = "9182604"
+  [ratelimits.simple]
+  limit = 300
+  period = 60

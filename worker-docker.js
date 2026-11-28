@@ -17,6 +17,22 @@ const ORDER_BOOKS = new Set(['kucoin:EQTY-USDT', 'gate_io:EQTY-USDT', 'kucoin:BT
 const PORTFOLIOS = new Set(['cex_mm_kucoin:kucoin', 'cex_mm_gate:gate_io', 'cex_mm_binance:kucoin']);
 const MAX_BODY_BYTES = 4096;
 
+// Public endpoints still need abuse controls. Cloudflare supplies the visitor IP.
+// Both bindings are required; never fall back to unlimited upstream traffic.
+async function rateAllowed(request, env) {
+  if (!env.CLIENT_RATE_LIMIT || !env.UPSTREAM_RATE_LIMIT) return null;
+  try {
+    const key = request.headers.get('CF-Connecting-IP') || 'unknown';
+    const client = await env.CLIENT_RATE_LIMIT.limit({ key });
+    if (client.success !== true) return false;
+    const total = await env.UPSTREAM_RATE_LIMIT.limit({ key: 'upstream' });
+    return total.success === true;
+  } catch {
+    console.warn('monitoring_rate_limit_unavailable');
+    return null;
+  }
+}
+
 function onlyKeys(params, allowed) {
   return [...params.keys()].every(key => allowed.includes(key) && params.getAll(key).length === 1);
 }
@@ -120,6 +136,12 @@ export default {
     }
     const { API_USERNAME: user, API_PASSWORD: pass } = env;
     if (!user || !pass) return reply(503, 'Monitoring service unavailable');
+    const permitted = await rateAllowed(request, env);
+    if (permitted === null) return reply(503, 'Monitoring service unavailable');
+    if (!permitted) {
+      headers['Retry-After'] = '60';
+      return reply(429, 'Too many requests');
+    }
     let stage = 'auth';
     try {
       // Never follow upstream redirects; manual mode exposes their status for diagnosis.

@@ -3,20 +3,40 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [ main ]
+  pull_request:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  deploy:
+  security-tests:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run Worker regression tests
+        run: node --test tests/*.test.mjs
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: security-tests
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Prepare public dashboard files
+        run: |
+          mkdir -p public-site
+          cp index.html eqty.html btc.html metrics.html public-site/
+          cp *.png *.ico site.webmanifest public-site/
+          touch public-site/.nojekyll
       - name: Deploy to GitHub Pages
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./
-
+          publish_dir: ./public-site
