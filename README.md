@@ -185,42 +185,7 @@ KuCoin API is called directly from the Hummingbot server (EU-based) to avoid US 
 
 ### 2.1 custom_routes.py
 
-Place this file in `~/hummingbot-api/` on the server:
-
-```python
-import hmac, hashlib, base64, time, os
-import httpx
-from fastapi import APIRouter
-
-router = APIRouter()
-
-KUCOIN_KEY        = os.environ.get("KUCOIN_API_KEY", "")
-KUCOIN_SECRET     = os.environ.get("KUCOIN_API_SECRET", "")
-KUCOIN_PASSPHRASE = os.environ.get("KUCOIN_API_PASSPHRASE", "")
-
-@router.get("/kucoin/fills")
-async def get_fills(symbol: str = "BTC-USDT", days: int = 1):
-    if not KUCOIN_KEY:
-        return {"error": "KuCoin credentials not configured"}
-    now      = int(time.time() * 1000)
-    start_at = now - days * 86400 * 1000
-    endpoint = f"/api/v1/hf/fills?symbol={symbol}&startAt={start_at}&endAt={now}&limit=100"
-    ts       = str(now)
-    sign     = base64.b64encode(
-        hmac.new(KUCOIN_SECRET.encode(), (ts + "GET" + endpoint).encode(), hashlib.sha256).digest()
-    ).decode()
-    pphrase  = base64.b64encode(
-        hmac.new(KUCOIN_SECRET.encode(), KUCOIN_PASSPHRASE.encode(), hashlib.sha256).digest()
-    ).decode()
-    headers = {
-        "KC-API-KEY": KUCOIN_KEY, "KC-API-SIGN": sign,
-        "KC-API-PASSPHRASE": pphrase, "KC-API-TIMESTAMP": ts,
-        "KC-API-KEY-VERSION": "2"
-    }
-    async with httpx.AsyncClient() as client:
-        r = await client.get(f"https://api.kucoin.com{endpoint}", headers=headers)
-        return r.json()
-```
+Use the maintained [custom_routes.py](custom_routes.py) from this repository, not an older inline example. It restricts fills to BTC-USDT, 1–30 days, and explicit spot/HF account modes, and filters the response. Run the offline tests before installing it. See [SECURITY.md](SECURITY.md).
 
 ### 2.2 Register in main.py
 
@@ -261,7 +226,7 @@ hummingbot-api:
 cd ~/hummingbot-api
 docker compose up -d hummingbot-api
 sleep 5
-curl -u "user:pass" "http://localhost:8000/kucoin/fills?symbol=BTC-USDT&days=1"
+curl --user "YOUR_USERNAME" "http://localhost:8000/kucoin/fills?symbol=BTC-USDT&days=1"
 ```
 
 ---

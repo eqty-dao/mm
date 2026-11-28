@@ -55,3 +55,20 @@ and order books contain only the first bid and ask. Unexpected schemas fail with
 a generic 502 rather than forwarding raw objects. This intentionally removes
 undocumented fields: verify any direct Zabbix consumers against the new output.
 These are public monitoring values, not anonymous or confidential data.
+
+## Backend fills route
+
+The custom route is intended to be registered with the existing Hummingbot
+authentication dependency. Verify that registration in the running backend before
+installation. Only BTC-USDT, 1–30 days, and explicit spot or HF account modes are
+accepted. At most five seven-day windows are requested, each with one page of up
+to 100 fills; complete exchange pagination remains outside this contract. All
+three exchange credentials are required, redirects are disabled, and collection
+is time-bounded. Only dashboard fill fields are returned. Errors are generic and
+do not return partial successful histories. Use read-only exchange credentials.
+
+Run the offline Python regression tests before deploying; do not copy an older
+route from README or restart the trading bots. Verify the backend mount, existing
+authentication dependency and rollback copy before restarting only the API service.
+The legacy direct KuCoin Worker is a separate deployment: inventory dependencies
+and retire it if unused; never revoke a shared key without checking consumers.
