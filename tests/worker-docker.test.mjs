@@ -30,7 +30,7 @@ async function accepted(endpoint, method = 'GET', body, headers) {
   const call = calls.at(-1);
   assert.equal(new URL(call.url).origin, 'https://hummingbot-api.eqty.pro');
   assert.equal(call.options.method, method);
-  assert.equal(call.options.redirect, 'error');
+  assert.equal(call.options.redirect, 'manual');
   assert.equal(call.options.headers.Authorization, 'Basic ' + btoa('test:mock-only'));
   return { response, call };
 }
@@ -111,4 +111,40 @@ test('missing secrets and upstream errors fail closed without leaking details', 
   assert.equal(response.status, 502);
   assert.deepEqual(await response.json(), { error: 'Monitoring upstream failed' });
   upstreamStatus = 200; result = { ok: true };
+});
+
+test('upstream diagnostics are sanitized and redirects are never followed', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args);
+  try {
+    for (const status of [302, 401, 403, 500]) {
+      let attempts = 0;
+      globalThis.fetch = async (_url, options) => {
+        attempts++;
+        assert.equal(options.redirect, 'manual');
+        return new Response('private upstream detail', {
+          status, headers: { Location: 'https://other.invalid/private' }
+        });
+      };
+      const response = await request('/docker/running');
+      assert.equal(response.status, 502);
+      assert.deepEqual(await response.json(), { error: 'Monitoring upstream failed' });
+      assert.equal(attempts, 1);
+      assert.deepEqual(warnings.pop(), ['monitoring_upstream_http', status]);
+    }
+    globalThis.fetch = async () => { throw new TypeError('private upstream detail'); };
+    const networkError = await request('/docker/running');
+    assert.equal(networkError.status, 502);
+    assert.deepEqual(warnings.pop(), ['monitoring_upstream_exception', 'fetch', 'TypeError']);
+    globalThis.fetch = async () => new Response('private upstream detail');
+    const parseError = await request('/docker/running');
+    assert.equal(parseError.status, 502);
+    assert.deepEqual(warnings.pop(), ['monitoring_upstream_exception', 'json', 'SyntaxError']);
+    assert.equal(warnings.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.warn = originalWarn;
+  }
 });

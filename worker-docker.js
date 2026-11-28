@@ -120,17 +120,25 @@ export default {
     }
     const { API_USERNAME: user, API_PASSWORD: pass } = env;
     if (!user || !pass) return reply(503, 'Monitoring service unavailable');
+    let stage = 'auth';
     try {
-      const options = { method: request.method, redirect: 'error', headers: {
+      // Never follow upstream redirects; manual mode exposes their status for diagnosis.
+      const options = { method: request.method, redirect: 'manual', headers: {
         Authorization: `Basic ${btoa(`${user}:${pass}`)}`, Accept: 'application/json'
       } };
       if (body) {
         options.headers['Content-Type'] = 'application/json';
         options.body = JSON.stringify(body);
       }
+      stage = 'fetch';
       const response = await fetch(API_BASE + target, options);
-      if (!response.ok) return reply(502, 'Monitoring upstream failed');
+      if (!response.ok) {
+        console.warn('monitoring_upstream_http', response.status);
+        return reply(502, 'Monitoring upstream failed');
+      }
+      stage = 'json';
       let data = await response.json();
+      stage = 'response';
       if (target === '/portfolio/state') {
         const account = body.account_names[0];
         const connector = body.connector_names[0];
@@ -138,7 +146,11 @@ export default {
         data = { [account]: { [connector]: Array.isArray(balances) ? balances : [] } };
       }
       return Response.json(data, { status: 200, headers });
-    } catch {
+    } catch (error) {
+      // Do not log raw errors, URLs, headers, request bodies or credentials.
+      const kind = error instanceof TypeError ? 'TypeError' :
+        error instanceof SyntaxError ? 'SyntaxError' : 'OtherError';
+      console.warn('monitoring_upstream_exception', stage, kind);
       return reply(502, 'Monitoring upstream failed');
     }
   }
