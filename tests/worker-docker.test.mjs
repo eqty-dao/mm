@@ -11,11 +11,24 @@ const ids = ['ea5d7b611fd1da6ad5bffd559bac3c0ed6ed11d0', 'da6132e324292f6f7b914b
 const pairs = [['kucoin', 'EQTY-USDT'], ['gate_io', 'EQTY-USDT'], ['kucoin', 'BTC-USDT']];
 const accounts = [['cex_mm_kucoin', 'kucoin'], ['cex_mm_gate', 'gate_io'], ['cex_mm_binance', 'kucoin']];
 const calls = [];
-let result = { ok: true };
+let result;
 let upstreamStatus = 200;
 globalThis.fetch = async (url, options) => {
   calls.push({ url, options });
-  return Response.json(result, { status: upstreamStatus });
+  const path = new URL(url).pathname;
+  let fixture;
+  if (path === '/docker/running') fixture = true;
+  else if (path === '/docker/active-containers') fixture = [];
+  else if (path === '/bot-orchestration/mqtt') fixture = {data:{mqtt_connected:true, active_bots:[], discovered_bots:[]}};
+  else if (path.endsWith('/status')) fixture = {data:{recently_active:true, general_logs:[]}};
+  else if (path.endsWith('/history')) fixture = {trades:[]};
+  else if (path === '/kucoin/fills') fixture = {code:'200000',data:{items:[]}};
+  else if (path === '/market-data/order-book') fixture = {bids:[{price:1}],asks:[{price:2}]};
+  else if (path === '/portfolio/state') {
+    const b = JSON.parse(options.body);
+    fixture = {[b.account_names[0]]:{[b.connector_names[0]]:[]}};
+  }
+  return Response.json(result === undefined ? fixture : result, { status: upstreamStatus });
 };
 function request(endpoint, method = 'GET', body, headers = {}, credentials = env) {
   const url = new URL('https://worker.invalid/');
@@ -58,7 +71,7 @@ test('read-only POST payloads, fixed CEX scope and filtered portfolio results', 
     assert.deepEqual(JSON.parse(call.options.body), { account_names: [account], connector_names: [connector], skip_gateway: true, refresh: true });
     assert.deepEqual(await response.json(), { [account]: { [connector]: [{ token: 'USDT' }] } });
   }
-  result = { ok: true };
+  result = undefined;
 });
 test('public requests and CORS are independent of operation authorization', async () => {
   for (const origin of ['https://zolpho.github.io', 'https://eqty-dao.github.io', 'https://eqty.me']) {
@@ -111,7 +124,7 @@ test('missing secrets and upstream errors fail closed without leaking details', 
   const response = await request('/docker/running');
   assert.equal(response.status, 502);
   assert.deepEqual(await response.json(), { error: 'Monitoring upstream failed' });
-  upstreamStatus = 200; result = { ok: true };
+  upstreamStatus = 200; result = undefined;
 });
 
 test('upstream diagnostics are sanitized and redirects are never followed', async () => {
@@ -172,4 +185,67 @@ test('rate limiting blocks excess requests and fails closed before upstream', as
   response = await request('/unknown', 'GET', undefined, {}, credentials);
   assert.equal(response.status, 403);
   assert.deepEqual(seen, []);
+});
+
+test('public Docker and MQTT responses drop connection details and extraneous fields', async () => {
+  try {
+    result={running:true,secret:'private'};
+    assert.deepEqual(await (await accepted('/docker/running')).response.json(),{running:true});
+    result=[{id:'abcdef0123456789',name:'bot-1',image:'hummingbot/hummingbot:latest',status:'running',env:['private'],ports:'private'}];
+    assert.deepEqual(await (await accepted('/docker/active-containers')).response.json(),[{id:'abcdef012345',name:'bot-1',image:'hummingbot/hummingbot:latest',status:'running'}]);
+    result={status:'success',data:{mqtt_connected:true,client_state:'connected',active_bots:['bot-1'],discovered_bots:['bot-1','<script>'],broker_host:'private',broker_port:1883,broker_username:'private',credentials:'private'}};
+    assert.deepEqual(await (await accepted('/bot-orchestration/mqtt')).response.json(),{status:'success',data:{mqtt_connected:true,client_state:'connected',active_bots:['bot-1'],discovered_bots:['bot-1']}});
+  } finally { result=undefined; }
+});
+test('bot status emits reconstructed order messages instead of private log contents', async () => {
+  try {
+    result={status:'success',data:{recently_active:true,secret:'private',general_logs:[
+      {msg:'private diagnostic',extra:'private'},
+      {msg:'private prefix Created LIMIT BUY order private-id for 1.5 EQTY-USDT at 0.001 private suffix',timestamp:123,extra:'private'},
+      {msg:'Created LIMIT SELL order wrong-pair for 1 BTC-USDT at 2'},
+      {msg:'Created LIMIT SELL order invalid for 1..2 EQTY-USDT at 3'}
+    ]}};
+    const response=await (await accepted('/bot-orchestration/'+ids[1]+'/status')).response.json();
+    assert.deepEqual(response,{status:'success',data:{recently_active:true,general_logs:[{msg:'Created LIMIT BUY order public-1 for 1.5 EQTY-USDT at 0.001',timestamp:123}]}});
+    assert.ok(!JSON.stringify(response).includes('private'));
+  } finally { result=undefined; }
+});
+test('history, fills, portfolio and order books expose only dashboard fields', async () => {
+  try {
+    const trade={trade_timestamp:123,trade_type:'BUY',quantity:'2.',price:'1.25',symbol:'EQTY-USDT',market:'gate_io',raw_json:{trade_fee:{percent:'0.003',private:'private'},private:'private'},secret:'private'};
+    const expected={trade_timestamp:123,trade_type:'BUY',quantity:'2.',price:'1.25',symbol:'EQTY-USDT',market:'gate_io',raw_json:{trade_fee:{percent:'0.003'}}};
+    const history='/bot-orchestration/'+ids[1]+'/history?days=1';
+    for(const [input,output] of [
+      [{response:{data:{data:{trades:[trade],secret:'private'}}}},{status:'success',response:{data:{data:{trades:[expected]}}}}],
+      [{response:{data:{trades:[trade]}}},{status:'success',response:{data:{trades:[expected]}}}],
+      [{data:{trades:[trade]}},{data:{trades:[expected]}}],
+      [{trades:[trade]},{trades:[expected]}]
+    ]) {
+      result=input;
+      assert.deepEqual(await (await accepted(history)).response.json(),output);
+    }
+    result={code:'200000',data:{items:[{createdAt:123,side:'buy',price:'1',size:'2',symbol:'BTC-USDT',feeRate:'0.001',orderId:'private'}],private:'private'}};
+    assert.deepEqual(await (await accepted('/kucoin/fills?symbol=BTC-USDT&days=1')).response.json(),{code:'200000',data:{items:[{createdAt:123,side:'buy',price:'1',size:'2',symbol:'BTC-USDT',feeRate:'0.001'}]}});
+    result={cex_mm_gate:{gate_io:[{token:'EQTY',units:'2',available_units:'1',price:'3',value:'6',private:'private'}],other:['private']},other:{secret:'private'}};
+    assert.deepEqual(await (await accepted('/portfolio/state','POST',{account_names:['cex_mm_gate'],connector_names:['gate_io']})).response.json(),{cex_mm_gate:{gate_io:[{token:'EQTY',units:'2',available_units:'1',price:'3',value:6}]}});
+    result={bids:[{price:'1',amount:'2',private:'private'},{price:'0.9'}],asks:[{price:'3',amount:'4',private:'private'}],private:'private'};
+    assert.deepEqual(await (await accepted('/market-data/order-book','POST',{connector_name:'gate_io',trading_pair:'EQTY-USDT'})).response.json(),{bids:[{price:'1',amount:'2'}],asks:[{price:'3',amount:'4'}]});
+  } finally { result=undefined; }
+});
+test('unrecognized upstream success payloads fail closed, not empty fabricated data', async () => {
+  try {
+    result={unexpected:'private'};
+    for(const [path,method,body] of [
+      ['/docker/running','GET'],['/docker/active-containers','GET'],['/bot-orchestration/mqtt','GET'],
+      ['/bot-orchestration/'+ids[1]+'/status','GET'],
+      ['/bot-orchestration/'+ids[1]+'/history?days=1','GET'],
+      ['/kucoin/fills?symbol=BTC-USDT&days=1','GET'],
+      ['/portfolio/state','POST',{account_names:['cex_mm_gate'],connector_names:['gate_io']}],
+      ['/market-data/order-book','POST',{connector_name:'gate_io',trading_pair:'EQTY-USDT'}]
+    ]) {
+      const response=await request(path,method,body);
+      assert.equal(response.status,502,path);
+      assert.deepEqual(await response.json(),{error:'Monitoring upstream failed'});
+    }
+  } finally { result=undefined; }
 });

@@ -109,6 +109,165 @@ function allowedBody(path, value) {
     skip_gateway: true, refresh: value.refresh === true };
 }
 
+// Public response schemas: never return arbitrary upstream objects, error details,
+// raw logs, connection information, credentials or complete container identifiers.
+function record(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+function requireRecord(value) {
+  if (!record(value)) throw new Error('Unexpected monitoring schema');
+  return value;
+}
+function requireArray(value) {
+  if (!Array.isArray(value)) throw new Error('Unexpected monitoring schema');
+  return value;
+}
+function safeLabel(value, max = 128) {
+  return typeof value === 'string' && value.length <= max &&
+    /^[A-Za-z0-9][A-Za-z0-9_.:/@-]*$/.test(value) ? value : undefined;
+}
+function numeric(value, signed = false) {
+  if (typeof value !== 'number' && (typeof value !== 'string' ||
+      value.length > 64 || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value))) return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) && (signed || number >= 0) ? value : undefined;
+}
+function flag(value) {
+  if (value === true || value === 1 || value === 'true') return true;
+  if (value === false || value === 0 || value === 'false') return false;
+  return undefined;
+}
+function compact(object) {
+  return Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
+}
+function requireNumber(value, signed = false) {
+  const result = numeric(value, signed);
+  if (result === undefined) throw new Error('Unexpected numeric field');
+  return result;
+}
+function publicBalance(value) {
+  const b = requireRecord(value);
+  const token = safeLabel(b.token, 64);
+  if (token === undefined) throw new Error('Unexpected token');
+  return compact({ token, units: numeric(b.units), available_units: numeric(b.available_units),
+    price: numeric(b.price), value: numeric(b.value) === undefined ? undefined : Number(b.value) });
+}
+function publicTrade(value) {
+  const t = requireRecord(value);
+  const side = typeof (t.trade_type ?? t.side) === 'string' ? (t.trade_type ?? t.side).toUpperCase() : '';
+  if (!['BUY', 'SELL'].includes(side)) throw new Error('Unexpected trade side');
+  const fee = numeric(t.raw_json?.trade_fee?.percent, true);
+  return compact({
+    trade_timestamp: numeric(t.trade_timestamp),
+    timestamp: numeric(t.timestamp),
+    trade_type: side,
+    quantity: requireNumber(t.quantity ?? t.amount),
+    price: requireNumber(t.price),
+    symbol: safeLabel(t.symbol, 64),
+    market: safeLabel(t.market ?? t.exchange, 64),
+    raw_json: fee === undefined ? undefined : { trade_fee: { percent: fee } }
+  });
+}
+function publicFill(value) {
+  const f = requireRecord(value);
+  if (f.symbol !== 'BTC-USDT' || typeof f.side !== 'string' ||
+      !['buy','sell'].includes(f.side.toLowerCase())) throw new Error('Unexpected fill');
+  return compact({ createdAt: requireNumber(f.createdAt), side: f.side.toLowerCase(),
+    price: requireNumber(f.price), size: requireNumber(f.size), symbol: 'BTC-USDT',
+    feeRate: numeric(f.feeRate, true) });
+}
+function publicOrderLogs(logs, pair) {
+  // Preserve the order-level parser contract, not the original log text or IDs.
+  const pattern = /Created (LIMIT_MAKER|LIMIT) (BUY|SELL) order (\S+) for ([\d.]+) (EQTY-USDT|BTC-USDT) at ([\d.]+)/;
+  const ids = new Map();
+  const result = [];
+  for (const log of requireArray(logs)) {
+    if (typeof log?.msg !== 'string') continue;
+    const match = log.msg.match(pattern);
+    if (!match || match[5] !== pair || numeric(match[4]) === undefined || numeric(match[6]) === undefined) continue;
+    if (!ids.has(match[3])) ids.set(match[3], 'public-' + (ids.size + 1));
+    result.push(compact({
+      msg: 'Created ' + match[1] + ' ' + match[2] + ' order ' + ids.get(match[3]) +
+        ' for ' + match[4] + ' ' + pair + ' at ' + match[6],
+      timestamp: numeric(log.timestamp)
+    }));
+  }
+  return result;
+}
+function publicResponse(target, data, body) {
+  const path = target.split('?')[0];
+  if (path === '/docker/running') {
+    const running = flag(data);
+    if (running !== undefined) return running;
+    const state = requireRecord(data);
+    const status = ['running', 'stopped', 'exited', 'down'].includes(state.status) ? state.status : undefined;
+    const value = flag(state.running);
+    if (value === undefined && status === undefined) throw new Error('Unexpected Docker state');
+    return compact({ running: value, status });
+  }
+  if (path === '/docker/active-containers') {
+    return requireArray(data).map(value => {
+      const c = requireRecord(value);
+      const status = typeof (c.status ?? c.Status) === 'string' ? (c.status ?? c.Status).toLowerCase() : '';
+      const state = /^(running|up)(?:\s|$)/.test(status) ? 'running' :
+        /^(exited|stopped|created|paused|restarting|dead)(?:\s|$)/.exec(status)?.[1];
+      const id = c.id ?? c.Id;
+      return compact({ name: safeLabel(c.name ?? c.Names),
+        status: state, image: safeLabel(c.image ?? c.Image, 256),
+        id: typeof id === 'string' && /^[0-9a-f]{12,64}$/i.test(id) ? id.slice(0, 12) : undefined });
+    });
+  }
+  if (path === '/bot-orchestration/mqtt') {
+    const d = requireRecord(data?.data ?? data);
+    const connected = flag(d.mqtt_connected);
+    const state = ['connected','disconnected'].includes(d.client_state) ? d.client_state : undefined;
+    if (connected === undefined && state === undefined) throw new Error('Unexpected MQTT state');
+    const names = value => requireArray(value ?? []).map(v => safeLabel(v)).filter(v => v !== undefined);
+    const projected = compact({ mqtt_connected: connected, client_state: state,
+      active_bots: names(d.active_bots), discovered_bots: names(d.discovered_bots) });
+    return data?.data === d ? { status: 'success', data: projected } : projected;
+  }
+  if (STATUS_PATHS.has(path)) {
+    const d = requireRecord(data?.data);
+    if (!Array.isArray(d.general_logs) && flag(d.recently_active) === undefined)
+      throw new Error('Unexpected bot status');
+    const pair = path.includes(BOT_IDS[2]) ? 'BTC-USDT' : 'EQTY-USDT';
+    return { status: 'success', data: compact({
+      recently_active: flag(d.recently_active),
+      general_logs: publicOrderLogs(d.general_logs ?? [], pair)
+    }) };
+  }
+  if (HISTORY_PATHS.has(path)) {
+    // Retain the known history envelopes used by existing clients.
+    if (Array.isArray(data?.response?.data?.data?.trades))
+      return { status: 'success', response: { data: { data: { trades: data.response.data.data.trades.map(publicTrade) } } } };
+    if (Array.isArray(data?.response?.data?.trades))
+      return { status: 'success', response: { data: { trades: data.response.data.trades.map(publicTrade) } } };
+    if (Array.isArray(data?.data?.trades))
+      return { data: { trades: data.data.trades.map(publicTrade) } };
+    if (Array.isArray(data?.trades)) return { trades: data.trades.map(publicTrade) };
+    throw new Error('Unexpected history schema');
+  }
+  if (path === '/market-data/order-book') {
+    const d = requireRecord(data);
+    const levels = values => requireArray(values).slice(0, 1).map(value => {
+      const level = requireRecord(value);
+      return compact({ price: requireNumber(level.price), amount: numeric(level.amount) });
+    });
+    return { bids: levels(d.bids), asks: levels(d.asks) };
+  }
+  if (path === '/portfolio/state') {
+    const account = body.account_names[0], connector = body.connector_names[0];
+    const balances = requireArray(data?.[account]?.[connector]);
+    return { [account]: { [connector]: balances.map(publicBalance) } };
+  }
+  if (path === '/kucoin/fills') {
+    if (data?.code !== '200000') throw new Error('Unexpected fills response');
+    return { code: '200000', data: { items: requireArray(data?.data?.items).map(publicFill) } };
+  }
+  throw new Error('No public response schema');
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin');
@@ -159,15 +318,9 @@ export default {
         return reply(502, 'Monitoring upstream failed');
       }
       stage = 'json';
-      let data = await response.json();
+      const data = await response.json();
       stage = 'response';
-      if (target === '/portfolio/state') {
-        const account = body.account_names[0];
-        const connector = body.connector_names[0];
-        const balances = data?.[account]?.[connector];
-        data = { [account]: { [connector]: Array.isArray(balances) ? balances : [] } };
-      }
-      return Response.json(data, { status: 200, headers });
+      return Response.json(publicResponse(target, data, body), { status: 200, headers });
     } catch (error) {
       // Do not log raw errors, URLs, headers, request bodies or credentials.
       const kind = error instanceof TypeError ? 'TypeError' :

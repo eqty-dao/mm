@@ -42,3 +42,16 @@ preserved; BTC now also includes collection_ok.
 Metrics limit: 30 collections per minute per visitor, 100 per Worker per Cloudflare
 location (up to 300 upstream reads per location). Missing or unavailable rate
 limit bindings fail closed. Validate with a dry run before deploying one at a time.
+
+## Public proxy response schemas
+
+The proxy projects upstream JSON onto explicit monitoring schemas. Docker output
+contains only public container labels, image, status and short IDs; MQTT broker
+connection details are removed. Bot status contains only recent activity and
+reconstructed order-creation messages with response-local synthetic IDs. Raw
+logs are not forwarded. History and fills retain dashboard trade fields and fees,
+portfolio responses retain only the approved account/connector and balance fields,
+and order books contain only the first bid and ask. Unexpected schemas fail with
+a generic 502 rather than forwarding raw objects. This intentionally removes
+undocumented fields: verify any direct Zabbix consumers against the new output.
+These are public monitoring values, not anonymous or confidential data.
