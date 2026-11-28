@@ -158,11 +158,12 @@
       line-height: 1.5;
     }
 
-    .nav-grid { display:grid; grid-template-columns:repeat(4,auto); grid-template-rows:auto auto; gap:6px 10px; justify-content:start; margin-top:10px; margin-bottom:5px; }
+    .nav-grid { display:grid; grid-template-columns:repeat(3,auto); grid-template-rows:auto auto; gap:6px 10px; justify-content:start; margin-top:10px; margin-bottom:5px; }
     .tab { background:#e5e7eb; border:none; border-radius:999px; padding:6px 16px; font-size:14px; cursor:pointer; color:#374151; transition:background 0.2s,color 0.2s; }
     .tab.active { background:#4f46e5; color:white; }
     .tab-content { display:none; }
     .tab-content.active { display:block; }
+    .nav-grid > [hidden], .tab-content[hidden], .activity-grid > [hidden] { display:none !important; }
 
     /* Tables for trades */
     table {
@@ -252,7 +253,10 @@
     [data-theme="dark"] .hm-detail{border-color:#30363d;}
     [data-theme="dark"] .hm-detail-header{background:#21262d;color:#e6edf3;}
     [data-theme="dark"] .hm-detail td{border-bottom-color:#21262d;color:#e6edf3;}
-    .activity-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:16px;}
+    .activity-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;}
+    .activity-grid > .card{min-width:0;}
+    #activity-gateio .hm-wrap > div{display:block !important;min-width:530px;}
+    #activity-gateio .hm-row > div:not(.hm-label){flex:1 1 0;min-width:0;width:auto !important;}
     .days-selector{display:inline-flex;gap:5px;float:right;}
     .days-btn{padding:3px 12px;border-radius:999px;border:1px solid #d1d5db;background:white;font-size:12px;font-weight:600;color:#374151;cursor:pointer;transition:all .15s;}
     .days-btn:hover{background:#f3f4f6;} .days-btn.active{background:#4f46e5;color:white;border-color:#4f46e5;}
@@ -340,11 +344,11 @@
       <div style="display:flex;justify-content:space-between;align-items:flex-start;">
         <div class="nav-grid">
           <button class="tab active" data-tab="docker"   onclick="showTab('docker')">Docker</button>
-          <button class="tab"        data-tab="kucoin"   onclick="showTab('kucoin')">KuCoin</button>
+          <button class="tab"        data-tab="kucoin"   onclick="showTab('kucoin')" hidden>KuCoin</button>
           <button class="tab"        data-tab="gateio"   onclick="showTab('gateio')">Gate.io</button>
           <button class="tab"        data-tab="activity" onclick="showTab('activity')">&#128200; Activity</button>
           <span class="uptime-chip" id="chip-docker"   style="visibility:hidden;font-size:12px;padding:3px 10px;"></span>
-          <span class="uptime-chip" id="chip-kucoin"   style="visibility:hidden;font-size:12px;padding:3px 10px;"></span>
+          <span class="uptime-chip" id="chip-kucoin" hidden   style="visibility:hidden;font-size:12px;padding:3px 10px;"></span>
           <span class="uptime-chip" id="chip-gateio"   style="visibility:hidden;font-size:12px;padding:3px 10px;"></span>
           <span style="visibility:hidden;"></span>
         </div>
@@ -367,8 +371,8 @@
   <div class="last-update" id="last-update"></div>
 </section>
 
-    <!-- KUCOIN TAB -->
-    <section id="tab-kucoin" class="tab-content">
+    <!-- KUCOIN TAB — hidden after EQTY delisting; retained for historical access restoration -->
+    <section id="tab-kucoin" class="tab-content" hidden>
       <div class="card">
         <h2>KuCoin Balance</h2>
         <div id="kucoin-balance" class="loading">Loading KuCoin balance...</div>
@@ -544,6 +548,7 @@ async function fetchMQTTStatus() {
 
     // -------- Tabs --------
     function showTab(tabName) {
+  if (!['docker', 'gateio', 'activity'].includes(tabName)) return;
   document.querySelectorAll('.tab').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
   });
@@ -560,12 +565,6 @@ async function fetchMQTTStatus() {
     pageTitle.textContent = '🐳 Docker & Hummingbot Monitor';
     syncChips(['chip-docker']);
     refreshAll();
-  } else if (tabName === 'kucoin') {
-    pageTitle.textContent = '💹 KuCoin - EQTY MM stats';
-    if (statusDiv) statusDiv.style.display = 'none';
-    syncChips(['chip-kucoin']);
-    loadKucoinBalance(); loadKucoinBotStatus(); loadKucoinData();
-    fetchBotRunningStatus();
   } else if (tabName === 'gateio') {
     pageTitle.textContent = '🏦 Gate.io - EQTY MM stats';
     if (statusDiv) statusDiv.style.display = 'none';
@@ -575,9 +574,9 @@ async function fetchMQTTStatus() {
   } else if (tabName === 'activity') {
     pageTitle.textContent = '📊 Trade Activity Heatmap';
     if (statusDiv) statusDiv.style.display = 'none';
-    syncChips(['chip-kucoin','chip-gateio']);
+    syncChips(['chip-gateio']);
     fetchBotRunningStatus();
-    loadActivityKucoin(14); loadActivityGateio(14);
+    loadActivityGateio(14);
   }
 } 
     // -------- Helper: render trades table --------
@@ -684,15 +683,12 @@ async function fetchBotRunningStatus() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
     
-    window.kucoinBotRunning = data.kucoin?.bot_running === 1;
     window.gateioBotRunning = data.gateio?.bot_running === 1;
-    trackDowntime('kucoin', window.kucoinBotRunning);
     trackDowntime('gateio', window.gateioBotRunning);
     const _at = document.querySelector('.tab.active')?.dataset.tab;
     if (_at === 'docker')        syncChips(['chip-docker']);
-    else if (_at === 'kucoin')   syncChips(['chip-kucoin']);
     else if (_at === 'gateio')   syncChips(['chip-gateio']);
-    else if (_at === 'activity') syncChips(['chip-kucoin','chip-gateio']);
+    else if (_at === 'activity') syncChips(['chip-gateio']);
     
   } catch (error) {
     console.error('Error fetching bot status:', error);
@@ -1196,10 +1192,10 @@ async function loadGateioBalance() {
     }
     // ── syncChips — uniform "● Running / ○ Stopped" on all chips, stable grid width
     function syncChips(show){
-      const dc=document.getElementById('chip-docker'),kc=document.getElementById('chip-kucoin'),gc=document.getElementById('chip-gateio');
+      const dc=document.getElementById('chip-docker'),gc=document.getElementById('chip-gateio');
       const chip=(el,ok)=>{if(el){el.className=`uptime-chip ${ok?'good':'down'}`;el.innerHTML=`${ok?'&#9679;':'&#9675;'} <strong>${ok?'Running':'Stopped'}</strong>`;}};
-      chip(dc,window.dockerRunning??false);chip(kc,window.kucoinBotRunning??false);chip(gc,window.gateioBotRunning??false);
-      [['chip-docker',dc],['chip-kucoin',kc],['chip-gateio',gc]].forEach(([id,el])=>{if(el)el.style.visibility=show.includes(id)?'visible':'hidden';});
+      chip(dc,window.dockerRunning??false);chip(gc,window.gateioBotRunning??false);
+      [['chip-docker',dc],['chip-gateio',gc]].forEach(([id,el])=>{if(el)el.style.visibility=show.includes(id)?'visible':'hidden';});
     }
     // ── THEME ────────────────────────────────────────────────────────────────
     function toggleTheme(){
@@ -1434,7 +1430,7 @@ async function loadGateioBalance() {
   </script>
   <div id="tab-activity" class="tab-content">
     <div class="activity-grid">
-      <div class="card">
+      <div class="card" hidden>
         <h2>&#128200; KuCoin Activity
           <span class="days-selector" id="activity-kucoin-days">
             <button class="days-btn" data-days="7" onclick="loadActivityKucoin(7)">7D</button>
