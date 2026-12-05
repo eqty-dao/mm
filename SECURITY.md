@@ -5,6 +5,17 @@ proxy to the Hummingbot administrative API. Only explicitly approved read operat
 including the two read-only POST operations, are permitted. Browser CORS is not
 authentication. Public requests without an Origin header are supported for monitoring.
 
+## Public/private boundary (December 2026)
+
+This repository is the public dashboard and monitoring Worker source, not the
+private MMCC control, accounting, protection or recovery system. Do not publish
+private topology, control endpoints, host identifiers, notification destinations,
+raw trades, private recovery material or operational credentials here. Historical
+code and allowlisted reads do not establish current production use. Public
+metrics and reconstructed order counts are approximate, not native strategy
+readiness or verified exchange open orders. Gate-only EQTY collection is the
+current source contract; the historical EQTY KuCoin presentation is hidden.
+
 ## Deployment checklist
 
 - Run `node --test tests/*.test.mjs` with Node.js 22 or newer.
